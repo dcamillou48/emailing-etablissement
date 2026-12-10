@@ -1,5 +1,5 @@
 # Vérifications automatiques à chaque modification, et fabrication de l'installateur Windows.
-# Quand une étiquette de version (ex. v0.1.0) est poussée, l'installateur est publié dans « Releases ».
+# Quand une version est publiée dans « Releases » (ou une étiquette v* poussée), l'installateur y est joint.
 name: Vérifier et fabriquer
 
 on:
@@ -7,6 +7,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:

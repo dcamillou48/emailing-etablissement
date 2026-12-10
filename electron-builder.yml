@@ -1,0 +1,24 @@
+appId: io.github.dcamillou48.emailing-etablissement
+productName: E-mailing établissement
+copyright: Logiciel libre sous licence MIT
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - '**/*.node'
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: E-mailing-etablissement-${version}-installation.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: always
+  shortcutName: E-mailing établissement
+  language: '1036'
+publish: null

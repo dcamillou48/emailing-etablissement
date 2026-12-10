@@ -1,0 +1,12 @@
+node_modules/
+out/
+dist/
+*.log
+.DS_Store
+# Jamais de données réelles dans le dépôt
+*.xlsx
+*.xls
+*.csv
+*.db
+*.sqlite
+!tests/fixtures/*.xlsx

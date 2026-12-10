@@ -1,0 +1,54 @@
+# Vérifications automatiques à chaque modification, et fabrication de l'installateur Windows.
+# Quand une étiquette de version (ex. v0.1.0) est poussée, l'installateur est publié dans « Releases ».
+name: Vérifier et fabriquer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests automatiques
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild better-sqlite3-multiple-ciphers
+      - run: npm run typecheck
+      - run: npm test
+
+  windows:
+    name: Installateur Windows
+    needs: tests
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installateur-windows
+          path: dist/*.exe
+          if-no-files-found: error
+      - name: Publier la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
+          body_path: RELEASE_NOTES.md

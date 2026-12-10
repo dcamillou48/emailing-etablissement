@@ -1,0 +1,47 @@
+{
+  "name": "emailing-etablissement",
+  "productName": "E-mailing établissement",
+  "version": "0.1.0",
+  "description": "Logiciel d’e-mailing de bureau pour un établissement scolaire (Microsoft 365, RGPD)",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dist:win": "electron-vite build && electron-builder --win --publish never",
+    "postinstall": "electron-builder install-app-deps"
+  },
+  "author": "David Arnal",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/html-to-text": "^9.0.4",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "postcss": "^8.5.34",
+    "postcss-preset-mantine": "^1.18.0",
+    "postcss-simple-vars": "^7.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@azure/msal-node": "^7.2.4",
+    "@mantine/core": "^9.9.0",
+    "@mantine/hooks": "^9.9.0",
+    "@mantine/notifications": "^9.9.0",
+    "@tabler/icons-react": "^3.56.0",
+    "better-sqlite3-multiple-ciphers": "^13.2.0",
+    "exceljs": "^4.4.0",
+    "html-to-text": "^10.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "private": true
+}

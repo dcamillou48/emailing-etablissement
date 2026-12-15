@@ -1,10 +1,10 @@
-import { Alert, Button, Card, Group, NumberInput, Stack, Switch, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Card, Group, NumberInput, Stack, Switch, Text, Title } from '@mantine/core'
 import { useEffect, useState } from 'react'
-import type { Settings as S } from '@shared/types'
+import type { OutlookStatus, Settings as S } from '@shared/types'
 import { api } from '../api'
 import { attempt, notifyOk } from '../util'
 
-export function Settings({ onSaved }: { onSaved: () => void }) {
+export function Settings({ outlook, onCheckOutlook }: { outlook: OutlookStatus | null; onCheckOutlook: () => void }) {
   const [s, setS] = useState<S | null>(null)
   useEffect(() => void api['settings:get']().then(setS), [])
   if (!s) return null
@@ -14,7 +14,6 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
     if (r) {
       setS(r)
       notifyOk('Réglages enregistrés.')
-      onSaved()
     }
   }
 
@@ -24,24 +23,26 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
 
       <Card withBorder>
         <Title order={4} mb="xs">
-          Connexion Microsoft 365
+          Envoi par Outlook
         </Title>
         <Text size="sm" c="dimmed" mb="md">
-          Identifiants fournis par le service informatique après l'inscription du logiciel dans Microsoft Entra ID.
-          Aucun mot de passe n'est enregistré : vous vous connectez avec votre compte de l'établissement.
+          Le logiciel confie chaque e-mail à Outlook classique, installé sur cet ordinateur, qui l'envoie avec votre
+          compte de l'établissement. Aucun identifiant ni mot de passe n'est enregistré par le logiciel.
         </Text>
-        <Stack>
-          <TextInput
-            label="Identifiant du locataire (Tenant ID)"
-            value={s.tenantId}
-            onChange={(e) => setS({ ...s, tenantId: e.currentTarget.value })}
-          />
-          <TextInput
-            label="Identifiant de l'application (Client ID)"
-            value={s.clientId}
-            onChange={(e) => setS({ ...s, clientId: e.currentTarget.value })}
-          />
-        </Stack>
+        {outlook?.available ? (
+          <Alert color="green" variant="light" mb="md">
+            Outlook répond : compte {outlook.account?.name} ({outlook.account?.username}).
+            {outlook.accounts.length > 1 && ` Autres adresses disponibles : ${outlook.accounts.filter((a) => a !== outlook.account?.username.toLowerCase()).join(', ')}.`}
+          </Alert>
+        ) : (
+          <Alert color="orange" variant="light" mb="md">
+            {outlook?.problem ?? 'Outlook n’a pas encore été vérifié.'} Le « nouvel Outlook » ne convient pas : utilisez
+            Outlook classique (voir le guide d'installation).
+          </Alert>
+        )}
+        <Button variant="light" onClick={onCheckOutlook}>
+          Vérifier Outlook maintenant
+        </Button>
       </Card>
 
       <Card withBorder>
@@ -49,8 +50,8 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
           Rythme d'envoi
         </Title>
         <Text size="sm" c="dimmed" mb="md">
-          Microsoft 365 autorise 30 e-mails par minute et 10 000 destinataires par jour pour chaque boîte. Le logiciel
-          garde une marge.
+          Microsoft 365 accepte 30 e-mails par minute et 10 000 destinataires par jour pour chaque adresse. Le logiciel
+          garde une marge : à 25 par minute, 1 000 e-mails partent en 40 minutes environ.
         </Text>
         <Group grow>
           <NumberInput
@@ -72,7 +73,7 @@ export function Settings({ onSaved }: { onSaved: () => void }) {
         <Switch
           mt="md"
           label="Ajouter l'en-tête de désinscription automatique (bouton « Se désabonner » de Gmail et Outlook)"
-          description="Fonction à l'essai : si Microsoft 365 la refuse, elle se désactive seule et le lien du pied de page reste actif."
+          description="Fonction à l'essai : si le bouton n'apparaît pas, le lien « Se désinscrire » du pied de page reste actif."
           checked={s.listUnsubscribeHeader}
           onChange={(e) => setS({ ...s, listUnsubscribeHeader: e.currentTarget.checked })}
         />

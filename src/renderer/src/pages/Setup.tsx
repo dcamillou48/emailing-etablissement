@@ -1,30 +1,21 @@
-import { Alert, Button, Center, Checkbox, Code, Paper, Stack, Stepper, Text, TextInput, Title } from '@mantine/core'
-import { IconKey, IconShieldLock } from '@tabler/icons-react'
+import { Alert, Button, Center, Checkbox, Code, List, Paper, Stack, Stepper, Text, Title } from '@mantine/core'
+import { IconKey, IconMail } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { attempt } from '../util'
 
-const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/** Premier lancement : clé de secours, puis identifiants Microsoft 365 (facultatifs à ce stade). */
+/** Premier lancement : clé de secours, puis explication de l'envoi par Outlook. */
 export function Setup({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0)
   const [key, setKey] = useState<string | null>(null)
   const [noted, setNoted] = useState(false)
-  const [tenantId, setTenantId] = useState('')
-  const [clientId, setClientId] = useState('')
 
   useEffect(() => {
     void api['settings:recoveryKey']().then(setKey)
   }, [])
 
-  const finish = async (withIds: boolean) => {
-    const r = await attempt(() =>
-      api['settings:save']({
-        recoveryKeyAcknowledged: true,
-        ...(withIds ? { tenantId: tenantId.trim(), clientId: clientId.trim() } : {})
-      })
-    )
+  const finish = async () => {
+    const r = await attempt(() => api['settings:save']({ recoveryKeyAcknowledged: true }))
     if (r) onDone()
   }
 
@@ -39,7 +30,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
         </Text>
         <Stepper active={step} size="sm" mb="lg">
           <Stepper.Step label="Clé de secours" icon={<IconKey size={16} />} />
-          <Stepper.Step label="Microsoft 365" icon={<IconShieldLock size={16} />} />
+          <Stepper.Step label="Envoi par Outlook" icon={<IconMail size={16} />} />
         </Stepper>
 
         {step === 0 && (
@@ -69,36 +60,27 @@ export function Setup({ onDone }: { onDone: () => void }) {
         {step === 1 && (
           <Stack>
             <Text>
-              Ces deux identifiants sont fournis par le service informatique après l'inscription du logiciel dans
-              Microsoft Entra ID (voir le guide d'installation). Si vous ne les avez pas encore, vous pouvez les saisir
-              plus tard dans Réglages : en attendant, vous pouvez déjà importer des contacts et préparer des
-              campagnes.
+              Le logiciel envoie les e-mails <b>par Outlook</b>, avec votre compte de l'établissement. Il n'y a rien à
+              configurer chez Microsoft. Il suffit que :
             </Text>
-            <TextInput
-              label="Identifiant du locataire (Tenant ID)"
-              placeholder="00000000-0000-0000-0000-000000000000"
-              value={tenantId}
-              onChange={(e) => setTenantId(e.currentTarget.value)}
-              error={tenantId && !GUID.test(tenantId.trim()) ? 'Format attendu : 8-4-4-4-12 caractères' : null}
-            />
-            <TextInput
-              label="Identifiant de l'application (Client ID)"
-              placeholder="00000000-0000-0000-0000-000000000000"
-              value={clientId}
-              onChange={(e) => setClientId(e.currentTarget.value)}
-              error={clientId && !GUID.test(clientId.trim()) ? 'Format attendu : 8-4-4-4-12 caractères' : null}
-            />
-            <Stack gap="xs" align="flex-end">
-              <Button
-                disabled={!GUID.test(tenantId.trim()) || !GUID.test(clientId.trim())}
-                onClick={() => finish(true)}
-              >
-                Enregistrer et commencer
-              </Button>
-              <Button variant="subtle" onClick={() => finish(false)}>
-                Je les saisirai plus tard
-              </Button>
-            </Stack>
+            <List size="sm" spacing={4}>
+              <List.Item>
+                <b>Outlook classique</b> soit installé et que vous y soyez connecté (le « nouvel Outlook » ne convient
+                pas : voir le guide d'installation) ;
+              </List.Item>
+              <List.Item>Outlook reste ouvert pendant les envois ;</List.Item>
+              <List.Item>
+                pour envoyer depuis une boîte partagée (vie scolaire, CDI…), vous sachiez déjà le faire à la main dans
+                Outlook. Sinon, utilisez votre propre adresse.
+              </List.Item>
+            </List>
+            <Alert color="blue" variant="light">
+              La première fois, Outlook peut afficher « Un programme tente d'envoyer un e-mail ». Cliquez sur
+              « Autoriser ».
+            </Alert>
+            <Button onClick={finish} style={{ alignSelf: 'flex-end' }}>
+              Commencer
+            </Button>
           </Stack>
         )}
       </Paper>

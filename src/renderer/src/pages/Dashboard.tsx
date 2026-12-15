@@ -1,7 +1,7 @@
 import { Alert, Badge, Button, Card, Group, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { IconInfoCircle, IconRefresh } from '@tabler/icons-react'
 import { useCallback, useEffect, useState } from 'react'
-import type { AuthStatus, Dashboard as D } from '@shared/types'
+import type { OutlookStatus, Dashboard as D } from '@shared/types'
 import type { Page } from '../App'
 import { api, onEngineEvent } from '../api'
 import { STATUS_LABEL, attempt, formatDate, notifyOk } from '../util'
@@ -24,7 +24,15 @@ function Stat({ label, value, hint }: { label: string; value: number | string; h
   )
 }
 
-export function Dashboard({ auth, goTo }: { auth: AuthStatus | null; goTo: (p: Page) => void }) {
+export function Dashboard({
+  outlook,
+  goTo,
+  onCheckOutlook
+}: {
+  outlook: OutlookStatus | null
+  goTo: (p: Page) => void
+  onCheckOutlook: () => void
+}) {
   const [d, setD] = useState<D | null>(null)
   const [checking, setChecking] = useState(false)
 
@@ -59,23 +67,23 @@ export function Dashboard({ auth, goTo }: { auth: AuthStatus | null; goTo: (p: P
           variant="light"
           leftSection={<IconRefresh size={16} />}
           loading={checking}
-          disabled={!auth?.account || d.entities === 0}
+          disabled={!outlook?.available || d.entities === 0}
           onClick={checkInbox}
         >
           Relever les boîtes maintenant
         </Button>
       </Group>
 
-      {(!auth?.configured || d.entities === 0 || d.contacts === 0) && (
+      {(!outlook?.available || d.entities === 0 || d.contacts === 0) && (
         <Alert icon={<IconInfoCircle />} title="Pour commencer" variant="light">
           <Stack gap={4}>
-            {!auth?.configured && (
+            {!outlook?.available && (
               <Text size="sm">
-                1. Saisissez les identifiants Microsoft 365 dans{' '}
-                <Button variant="transparent" p={0} h="auto" size="compact-sm" onClick={() => goTo('settings')}>
-                  Réglages
+                1. Ouvrez Outlook classique sur cet ordinateur, puis{' '}
+                <Button variant="transparent" p={0} h="auto" size="compact-sm" onClick={onCheckOutlook}>
+                  vérifiez qu'il répond
                 </Button>
-                .
+                .{outlook?.problem ? ` ${outlook.problem}` : ''}
               </Text>
             )}
             {d.entities === 0 && (
@@ -84,7 +92,7 @@ export function Dashboard({ auth, goTo }: { auth: AuthStatus | null; goTo: (p: P
                 <Button variant="transparent" p={0} h="auto" size="compact-sm" onClick={() => goTo('entities')}>
                   entité expéditrice
                 </Button>{' '}
-                (la boîte partagée qui enverra les e-mails).
+                (l'adresse qui enverra les e-mails : la vôtre ou une boîte partagée).
               </Text>
             )}
             {d.contacts === 0 && (
@@ -163,7 +171,7 @@ export function Dashboard({ auth, goTo }: { auth: AuthStatus | null; goTo: (p: P
         </Card>
         <Card withBorder>
           <Title order={4} mb="sm">
-            Quotas Microsoft 365 (24 heures glissantes)
+            Volumes envoyés par adresse (24 heures glissantes)
           </Title>
           {d.quotas.length === 0 ? (
             <Text c="dimmed" size="sm">

@@ -2,7 +2,6 @@
 // Chaque clé est un canal IPC ; le moteur les implémente dans src/main/ipc.ts.
 
 import type {
-  AuthStatus,
   Campaign,
   CampaignSummary,
   Contact,
@@ -16,14 +15,16 @@ import type {
   InboxResult,
   JournalCheck,
   JournalEntry,
+  OutlookStatus,
   SendRow,
   Settings
 } from './types'
 
 export interface Handlers {
-  'auth:status': () => AuthStatus
-  'auth:login': () => AuthStatus
-  'auth:logout': () => AuthStatus
+  /** Dernier état connu d'Outlook (sans le réveiller). */
+  'outlook:status': () => OutlookStatus
+  /** Vérifie Outlook maintenant (l'ouvre s'il est fermé). */
+  'outlook:check': () => OutlookStatus
 
   'settings:get': () => Settings
   'settings:save': (s: Partial<Settings>) => Settings

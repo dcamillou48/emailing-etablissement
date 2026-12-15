@@ -1,8 +1,8 @@
 {
   "name": "emailing-etablissement",
   "productName": "E-mailing établissement",
-  "version": "0.1.0",
-  "description": "Logiciel d’e-mailing de bureau pour un établissement scolaire (Microsoft 365, RGPD)",
+  "version": "0.2.0",
+  "description": "Logiciel d’e-mailing de bureau pour un établissement scolaire (envoi par Outlook, RGPD)",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -32,7 +32,6 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@azure/msal-node": "^7.2.4",
     "@mantine/core": "^9.9.0",
     "@mantine/hooks": "^9.9.0",
     "@mantine/notifications": "^9.9.0",

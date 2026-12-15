@@ -3,7 +3,6 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import type { Channel, Handlers } from '../shared/api'
 import type { Dashboard, JournalEntry } from '../shared/types'
-import { authStatus, configureAuth, login, logout } from './auth'
 import { db } from './context'
 import { log, verifyJournal } from './db'
 import { checkDomain } from './dnscheck'
@@ -11,6 +10,7 @@ import { domainOf, renderEmail } from './content'
 import { cancelImport, previewImport, runImport } from './importer'
 import { checkInboxes } from './inbox'
 import { formatRecoveryKey } from './keys'
+import { checkOutlook, outlookStatus } from './outlook'
 import { pause, quotaUsed, resume, resumeOnStartup, sendTest, startCampaign } from './sender'
 import * as store from './store'
 
@@ -18,22 +18,19 @@ type Impl = { [K in Channel]: (...args: Parameters<Handlers[K]>) => ReturnType<H
 
 export function registerIpc(recoveryKey: string): void {
   const impl: Impl = {
-    'auth:status': () => authStatus(),
-    'auth:login': async () => {
-      const s = await login()
-      log(db(), 'Connexion Microsoft 365', s.account?.username ?? '')
-      void resumeOnStartup()
+    'outlook:status': () => outlookStatus(),
+    'outlook:check': async () => {
+      const wasAvailable = outlookStatus().available
+      const s = await checkOutlook()
+      if (s.available && !wasAvailable) {
+        log(db(), 'Outlook prêt', s.account?.username ?? '')
+        void resumeOnStartup()
+      }
       return s
     },
-    'auth:logout': () => logout(),
 
     'settings:get': () => store.readSettings(db()),
-    'settings:save': (patch) => {
-      const s = store.writeSettings(db(), patch)
-      configureAuth(s.tenantId, s.clientId)
-      if (patch.tenantId !== undefined || patch.clientId !== undefined) log(db(), 'Réglages Microsoft 365 modifiés')
-      return s
-    },
+    'settings:save': (patch) => store.writeSettings(db(), patch),
     'settings:recoveryKey': () =>
       store.readSettings(db()).recoveryKeyAcknowledged ? null : formatRecoveryKey(recoveryKey),
 

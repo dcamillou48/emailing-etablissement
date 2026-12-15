@@ -30,17 +30,17 @@ import {
   IconTrash
 } from '@tabler/icons-react'
 import { useCallback, useEffect, useState } from 'react'
-import type { AuthStatus, Campaign, CampaignSummary, Entity, SendRow } from '@shared/types'
+import type { OutlookStatus, Campaign, CampaignSummary, Entity, SendRow } from '@shared/types'
 import { api, onEngineEvent } from '../api'
 import { STATUS_LABEL, attempt, formatDate, notifyOk } from '../util'
 
 type View = { kind: 'list' } | { kind: 'edit'; id: number } | { kind: 'detail'; id: number }
 
-export function Campaigns({ auth }: { auth: AuthStatus | null }) {
+export function Campaigns({ outlook }: { outlook: OutlookStatus | null }) {
   const [view, setView] = useState<View>({ kind: 'list' })
   if (view.kind === 'edit')
-    return <Editor id={view.id} auth={auth} onBack={() => setView({ kind: 'list' })} onStarted={(id) => setView({ kind: 'detail', id })} />
-  if (view.kind === 'detail') return <Detail id={view.id} auth={auth} onBack={() => setView({ kind: 'list' })} />
+    return <Editor id={view.id} outlook={outlook} onBack={() => setView({ kind: 'list' })} onStarted={(id) => setView({ kind: 'detail', id })} />
+  if (view.kind === 'detail') return <Detail id={view.id} outlook={outlook} onBack={() => setView({ kind: 'list' })} />
   return <List open={(c) => setView(c.status === 'brouillon' ? { kind: 'edit', id: c.id } : { kind: 'detail', id: c.id })} />
 }
 
@@ -138,12 +138,12 @@ function List({ open }: { open: (c: Campaign) => void }) {
 
 function Editor({
   id,
-  auth,
+  outlook,
   onBack,
   onStarted
 }: {
   id: number
-  auth: AuthStatus | null
+  outlook: OutlookStatus | null
   onBack: () => void
   onStarted: (id: number) => void
 }) {
@@ -173,8 +173,8 @@ function Editor({
   }, [id])
 
   useEffect(() => {
-    if (auth?.account && !testAddr) setTestAddr(auth.account.username)
-  }, [auth, testAddr])
+    if (outlook?.account && !testAddr) setTestAddr(outlook.account.username)
+  }, [outlook, testAddr])
 
   // Aperçu et enregistrement automatique.
   useEffect(() => {
@@ -326,7 +326,7 @@ function Editor({
               <Button
                 variant="light"
                 leftSection={<IconTestPipe size={16} />}
-                disabled={!ready || !auth?.account || !testAddr.trim()}
+                disabled={!ready || !outlook?.account || !testAddr.trim()}
                 loading={busy}
                 onClick={sendTest}
               >
@@ -341,11 +341,11 @@ function Editor({
             </Text>
             <Text size="sm" c="dimmed" mb="sm">
               {preview ? `${preview.recipients} destinataire(s), environ ${minutes} minute(s) d'envoi.` : '…'}
-              {!auth?.account && ' Connectez-vous à Microsoft 365 pour envoyer.'}
+              {!outlook?.account && ' Outlook doit répondre pour envoyer (bouton en haut à droite).'}
             </Text>
             <Button
               leftSection={<IconSend size={16} />}
-              disabled={!ready || !auth?.account || !preview?.recipients}
+              disabled={!ready || !outlook?.account || !preview?.recipients}
               onClick={() => setConfirm(true)}
             >
               Lancer l'envoi
@@ -358,7 +358,7 @@ function Editor({
         <Stack>
           <Text>
             La campagne « {c.name} » va partir vers <b>{preview?.recipients}</b> destinataire(s), un e-mail par
-            personne, pendant environ {minutes} minute(s). Laissez l'ordinateur allumé et le logiciel ouvert ; en cas
+            personne, pendant environ {minutes} minute(s). Laissez l'ordinateur allumé, le logiciel et Outlook ouverts ; en cas
             de coupure, l'envoi reprendra sans doublon.
           </Text>
           <Text size="sm" c="dimmed">
@@ -380,7 +380,7 @@ function Editor({
 
 // ---------------------------------------------------------------------------
 
-function Detail({ id, auth, onBack }: { id: number; auth: AuthStatus | null; onBack: () => void }) {
+function Detail({ id, outlook, onBack }: { id: number; outlook: OutlookStatus | null; onBack: () => void }) {
   const [c, setC] = useState<CampaignSummary | null>(null)
   const [sends, setSends] = useState<SendRow[]>([])
 
@@ -440,7 +440,7 @@ function Detail({ id, auth, onBack }: { id: number; auth: AuthStatus | null; onB
           {c.status === 'en_pause' && (
             <Button
               leftSection={<IconPlayerPlay size={16} />}
-              disabled={!auth?.account}
+              disabled={!outlook?.account}
               onClick={async () => {
                 const r = await attempt(() => api['campaigns:resume'](id))
                 if (r) setC(r)

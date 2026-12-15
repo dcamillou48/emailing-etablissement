@@ -1,46 +1,15 @@
-// Lecture des boîtes partagées : désinscriptions, rebonds (adresses en erreur) et réponses.
-// Les messages traités sont marqués lus et rangés dans le dossier « Traité par le logiciel ».
-// Les réponses des élèves ou des parents restent dans la boîte de réception, non lues.
+// Relève des boîtes par Outlook : désinscriptions, rebonds (adresses en erreur) et réponses.
+// Les messages traités sont marqués lus et rangés dans le sous-dossier « Traité par le logiciel »
+// de la boîte de réception. Les réponses des élèves ou des parents restent non lues.
 
 import type { InboxResult } from '../shared/types'
 import { db, emit } from './context'
 import { log } from './db'
 import { classifyInboxMessage } from './content'
-import { enc, graph } from './graph'
+import { listUnread, markProcessed, outlookStatus } from './outlook'
 import { listEntities } from './store'
 
 const DONE_FOLDER = 'Traité par le logiciel'
-
-interface GraphMessage {
-  id: string
-  subject: string | null
-  receivedDateTime: string
-  from?: { emailAddress?: { address?: string } }
-  body?: { content?: string }
-}
-
-const folderCache = new Map<string, string>()
-
-async function doneFolderId(mailbox: string): Promise<string> {
-  const cached = folderCache.get(mailbox)
-  if (cached) return cached
-  const found = await graph<{ value: { id: string }[] }>(
-    'GET',
-    `/users/${enc(mailbox)}/mailFolders?$filter=${enc(`displayName eq '${DONE_FOLDER}'`)}&$select=id`
-  )
-  const id =
-    found.value[0]?.id ??
-    (await graph<{ id: string }>('POST', `/users/${enc(mailbox)}/mailFolders`, { displayName: DONE_FOLDER })).id
-  folderCache.set(mailbox, id)
-  return id
-}
-
-async function markDone(mailbox: string, messageId: string): Promise<void> {
-  await graph('PATCH', `/users/${enc(mailbox)}/messages/${enc(messageId)}`, { isRead: true })
-  await graph('POST', `/users/${enc(mailbox)}/messages/${enc(messageId)}/move`, {
-    destinationId: await doneFolderId(mailbox)
-  })
-}
 
 export async function checkInboxes(): Promise<InboxResult> {
   const d = db()
@@ -48,16 +17,11 @@ export async function checkInboxes(): Promise<InboxResult> {
 
   for (const entity of listEntities(d)) {
     try {
-      const page = await graph<{ value: GraphMessage[] }>(
-        'GET',
-        `/users/${enc(entity.mailbox)}/mailFolders/inbox/messages?$filter=${enc(
-          'isRead eq false'
-        )}&$select=id,subject,from,receivedDateTime,body&$top=50`
-      )
-      for (const m of page.value) {
+      const done: string[] = []
+      for (const m of await listUnread(entity.mailbox)) {
         const subject = m.subject ?? ''
-        const from = m.from?.emailAddress?.address ?? ''
-        const bodyText = (m.body?.content ?? '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')
+        const from = (m.from ?? '').toLowerCase()
+        const bodyText = m.body ?? ''
         const k = classifyInboxMessage({ subject, from, bodyText })
 
         if (k.kind === 'unsubscribe') {
@@ -75,7 +39,7 @@ export async function checkInboxes(): Promise<InboxResult> {
               log(d, 'Désinscription reçue', `contact n°${contact.id} ← ${entity.name}`)
             }
           }
-          await markDone(entity.mailbox, m.id)
+          done.push(m.id)
           continue
         }
 
@@ -100,16 +64,17 @@ export async function checkInboxes(): Promise<InboxResult> {
                  ORDER BY sent_at DESC LIMIT 1)`
             ).run(contact.id, entity.mailbox)
           }
-          await markDone(entity.mailbox, m.id)
+          done.push(m.id)
           continue
         }
 
         // Réponse humaine : on la signale sans y toucher.
         const r = d
           .prepare('INSERT OR IGNORE INTO inbox_replies(entity_id, graph_id, received) VALUES (?,?,?)')
-          .run(entity.id, m.id, m.receivedDateTime)
+          .run(entity.id, m.id, m.received)
         if (r.changes > 0) result.replies++
       }
+      await markProcessed(entity.mailbox, done, DONE_FOLDER)
     } catch (e) {
       result.errors.push(`${entity.name} : ${(e as Error).message}`)
     }
@@ -126,10 +91,10 @@ export async function checkInboxes(): Promise<InboxResult> {
 }
 
 /** Relève automatiquement les boîtes toutes les 5 minutes. */
-export function startInboxPolling(isReady: () => Promise<boolean>): void {
+export function startInboxPolling(): void {
   setInterval(
     async () => {
-      if (await isReady()) await checkInboxes().catch(() => undefined)
+      if (outlookStatus().available) await checkInboxes().catch(() => undefined)
     },
     5 * 60 * 1000
   )

@@ -1,30 +1,23 @@
 // Moteur d'envoi : un e-mail par destinataire, au rythme réglé (25/min par défaut),
 // avec reprise après coupure sans doublon.
 //
-// Pour chaque destinataire :
-//   1. un brouillon personnalisé est créé dans la boîte partagée de l'entité
-//      (avec une référence unique cachée dans l'en-tête X-Envoi-Ref) ;
-//   2. le brouillon est envoyé ; Microsoft le range dans « Éléments envoyés » ;
-//   3. la ligne passe à « envoyé ».
-// Au redémarrage, une ligne restée « en cours » est recherchée dans « Éléments
-// envoyés » : si elle y est, elle est marquée envoyée ; sinon son brouillon est renvoyé.
+// Chaque e-mail personnalisé est remis à Outlook classique, qui l'envoie avec le compte
+// de l'établissement déjà configuré sur le poste. Une référence unique est cachée dans
+// l'e-mail : au redémarrage, une ligne restée « en cours » est recherchée dans la boîte
+// d'envoi et les éléments envoyés d'Outlook ; si elle y est, elle est marquée envoyée,
+// sinon elle est renvoyée.
 
 import type { CampaignSummary } from '../shared/types'
-import { NotSignedInError, getAccessToken } from './auth'
 import { db, emit } from './context'
 import { log } from './db'
 import { delayBetweenSends, renderEmail, type MergeContact } from './content'
-import { GraphError, enc, graph } from './graph'
-import {
-  countRecipients,
-  getCampaign,
-  getEntity,
-  readSettings,
-  recipientsQuery,
-  writeSettings
-} from './store'
+import { OutlookError, checkOutlook, findSent, outboxCount, sendMail, type OutlookMessage } from './outlook'
+import { countRecipients, getCampaign, getEntity, readSettings, recipientsQuery } from './store'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Au-delà, on attend qu'Outlook vide sa boîte d'envoi avant de lui en confier d'autres. */
+const OUTBOX_LIMIT = 30
 
 interface QueueRow {
   id: number
@@ -33,7 +26,6 @@ interface QueueRow {
   email: string
   mailbox: string
   ref: string
-  graph_id: string | null
 }
 
 interface ContactRow {
@@ -45,18 +37,9 @@ interface ContactRow {
 }
 
 // ---------------------------------------------------------------------------
-// Construction du message Graph
+// Construction du message
 
-interface BuiltMessage {
-  subject: string
-  body: { contentType: 'HTML'; content: string }
-  toRecipients: { emailAddress: { address: string; name?: string } }[]
-  from: { emailAddress: { address: string; name: string } }
-  internetMessageHeaders?: { name: string; value: string }[]
-  singleValueExtendedProperties?: { id: string; value: string }[]
-}
-
-function buildMessage(campaignId: number, contact: MergeContact, ref: string | null, subjectPrefix = ''): BuiltMessage {
+function buildMessage(campaignId: number, contact: MergeContact, ref: string | null, subjectPrefix = ''): OutlookMessage {
   const c = getCampaign(db(), campaignId)
   const entity = c.entityId ? getEntity(db(), c.entityId) : null
   if (!entity) throw new Error("La campagne n'a pas d'entité expéditrice.")
@@ -69,39 +52,19 @@ function buildMessage(campaignId: number, contact: MergeContact, ref: string | n
     contact
   })
   const settings = readSettings(db())
-  const name = [contact.firstName, contact.lastName].filter(Boolean).join(' ')
-  const msg: BuiltMessage = {
-    subject: subjectPrefix + r.subject,
-    body: { contentType: 'HTML', content: r.html },
-    toRecipients: [{ emailAddress: { address: contact.email, ...(name ? { name } : {}) } }],
-    from: { emailAddress: { address: entity.mailbox, name: entity.senderName || entity.name } }
-  }
-  if (ref) msg.internetMessageHeaders = [{ name: 'X-Envoi-Ref', value: ref }]
+  const headers: OutlookMessage['headers'] = []
+  if (ref) headers.push({ name: 'X-Envoi-Ref', value: ref })
   if (r.unsubscribeMailto && settings.listUnsubscribeHeader) {
-    // PidTagListUnsubscribe (0x1045) : produit l'en-tête List-Unsubscribe. À valider pendant le prototype.
-    msg.singleValueExtendedProperties = [{ id: 'String 0x1045', value: `<${r.unsubscribeMailto}>` }]
+    headers.push({ name: 'List-Unsubscribe', value: `<${r.unsubscribeMailto}>` })
   }
-  return msg
-}
-
-/** Crée le brouillon ; si Microsoft refuse la propriété List-Unsubscribe, réessaie sans et désactive l'option. */
-async function createDraft(mailbox: string, msg: BuiltMessage): Promise<{ id: string; internetMessageId: string }> {
-  try {
-    return await graph('POST', `/users/${enc(mailbox)}/messages`, msg)
-  } catch (e) {
-    if (e instanceof GraphError && e.status === 400 && msg.singleValueExtendedProperties) {
-      writeSettings(db(), { listUnsubscribeHeader: false })
-      log(db(), "En-tête List-Unsubscribe refusé par Microsoft : option désactivée", e.message)
-      emit({
-        type: 'engine',
-        level: 'warning',
-        message:
-          "Microsoft 365 refuse l'en-tête de désinscription automatique : il est désactivé. Le lien « Se désinscrire » du pied de page reste actif."
-      })
-      const { singleValueExtendedProperties: _, ...rest } = msg
-      return graph('POST', `/users/${enc(mailbox)}/messages`, rest)
-    }
-    throw e
+  return {
+    to: contact.email,
+    toName: [contact.firstName, contact.lastName].filter(Boolean).join(' '),
+    subject: subjectPrefix + r.subject,
+    html: r.html,
+    mailbox: entity.mailbox,
+    ref,
+    headers
   }
 }
 
@@ -125,23 +88,9 @@ async function sendOne(row: QueueRow): Promise<void> {
     d.prepare(`UPDATE sends SET status='echec', error='Contact effacé avant l''envoi' WHERE id=?`).run(row.id)
     return
   }
-  const onThrottle = (s: number) =>
-    emit({ type: 'engine', level: 'info', message: `Microsoft demande de ralentir : pause de ${s} secondes.` })
-
-  let graphId = row.graph_id
-  if (!graphId) {
-    d.prepare(`UPDATE sends SET status='en_cours' WHERE id=?`).run(row.id)
-    const created = await createDraft(row.mailbox, buildMessage(row.campaign_id, contact, row.ref))
-    graphId = created.id
-    d.prepare(`UPDATE sends SET graph_id=?, internet_message_id=? WHERE id=?`).run(
-      created.id,
-      created.internetMessageId,
-      row.id
-    )
-  } else {
-    d.prepare(`UPDATE sends SET status='en_cours' WHERE id=?`).run(row.id)
-  }
-  await graph('POST', `/users/${enc(row.mailbox)}/messages/${enc(graphId)}/send`, undefined, { onThrottle })
+  const msg = buildMessage(row.campaign_id, contact, row.ref)
+  d.prepare(`UPDATE sends SET status='en_cours' WHERE id=?`).run(row.id)
+  await sendMail(msg)
   d.prepare(`UPDATE sends SET status='envoye', sent_at=datetime('now'), error=NULL WHERE id=?`).run(row.id)
 }
 
@@ -194,12 +143,47 @@ export function kick(): void {
   })
 }
 
+/**
+ * Si Outlook n'arrive pas à vider sa boîte d'envoi (hors connexion, réseau coupé), on attend
+ * au lieu de lui confier des centaines d'e-mails. Renvoie false si la campagne a été mise en pause.
+ */
+async function waitForOutbox(campaignId: number): Promise<boolean> {
+  let warned = false
+  for (let waited = 0; ; waited += 30) {
+    let n: number
+    try {
+      n = await outboxCount()
+    } catch {
+      return true // l'envoi lui-même signalera le problème
+    }
+    if (n < OUTBOX_LIMIT) return true
+    const status = (db().prepare('SELECT status FROM campaigns WHERE id=?').get(campaignId) as { status: string }).status
+    if (status !== 'en_cours') return false
+    if (waited >= 15 * 60) {
+      pauseCampaign(
+        campaignId,
+        `La boîte d'envoi d'Outlook contient ${n} e-mails qui ne partent pas. Vérifiez qu'Outlook est connecté (pas « Travailler hors connexion »), puis cliquez sur « Reprendre ».`
+      )
+      return false
+    }
+    if (!warned) {
+      emit({
+        type: 'engine',
+        level: 'warning',
+        message: `Outlook a ${n} e-mails en attente dans sa boîte d'envoi : le logiciel attend qu'ils partent avant de continuer.`
+      })
+      warned = true
+    }
+    await sleep(30_000)
+  }
+}
+
 async function loop(): Promise<void> {
   const d = db()
   for (;;) {
     const row = d
       .prepare(
-        `SELECT s.id, s.campaign_id, s.contact_id, s.email, s.mailbox, s.ref, s.graph_id
+        `SELECT s.id, s.campaign_id, s.contact_id, s.email, s.mailbox, s.ref
          FROM sends s JOIN campaigns c ON c.id = s.campaign_id
          WHERE c.status = 'en_cours' AND s.status = 'a_envoyer'
          ORDER BY c.started_at, s.id LIMIT 1`
@@ -219,17 +203,16 @@ async function loop(): Promise<void> {
       continue
     }
 
+    if (!(await waitForOutbox(row.campaign_id))) continue
+
     try {
       await sendOne(row)
     } catch (e) {
-      if (e instanceof NotSignedInError) {
-        d.prepare(`UPDATE sends SET status='a_envoyer' WHERE id=? AND status='en_cours' AND graph_id IS NULL`).run(row.id)
-        pauseCampaign(row.campaign_id, `${e.message} La campagne est en pause.`, 'error')
-        continue
-      }
-      if (e instanceof GraphError && [401, 403, 404].includes(e.status)) {
-        // Problème général (droits, boîte) : inutile d'essayer les destinataires suivants.
-        d.prepare(`UPDATE sends SET status='a_envoyer' WHERE id=? AND status='en_cours' AND graph_id IS NULL`).run(row.id)
+      if (e instanceof OutlookError && e.blocking) {
+        // Problème général (Outlook absent ou bloqué, boîte inaccessible) : inutile d'essayer les suivants.
+        // Si Outlook n'a pas répondu, l'e-mail est peut-être parti : la ligne reste « en cours »
+        // et sera vérifiée à la reprise. Sinon, elle repart dans la file.
+        if (e.code !== 'DELAI') d.prepare(`UPDATE sends SET status='a_envoyer' WHERE id=? AND status='en_cours'`).run(row.id)
         pauseCampaign(row.campaign_id, `Envoi interrompu : ${e.message}`, 'error')
         continue
       }
@@ -245,47 +228,19 @@ async function loop(): Promise<void> {
 
 export async function recoverAfterRestart(): Promise<void> {
   const d = db()
-  const rows = d
-    .prepare(`SELECT id, mailbox, graph_id, internet_message_id FROM sends WHERE status = 'en_cours'`)
-    .all() as { id: number; mailbox: string; graph_id: string | null; internet_message_id: string | null }[]
+  const rows = d.prepare(`SELECT id, mailbox, ref FROM sends WHERE status = 'en_cours'`).all() as {
+    id: number
+    mailbox: string
+    ref: string
+  }[]
   if (rows.length === 0) return
-  try {
-    await getAccessToken()
-  } catch {
-    // Pas connecté : la reprise se fera après la connexion.
-    return
-  }
+  if (!(await checkOutlook()).available) return // la reprise se fera quand Outlook répondra
   for (const r of rows) {
-    if (!r.graph_id || !r.internet_message_id) {
-      // Le brouillon n'a pas pu être créé ou enregistré : il n'est jamais parti.
-      d.prepare(`UPDATE sends SET status='a_envoyer', graph_id=NULL WHERE id=?`).run(r.id)
-      continue
-    }
     try {
-      const found = await graph<{ value: { id: string }[] }>(
-        'GET',
-        `/users/${enc(r.mailbox)}/mailFolders/sentitems/messages?$select=id&$filter=${enc(
-          `internetMessageId eq '${r.internet_message_id.replace(/'/g, "''")}'`
-        )}`
-      )
-      if (found.value.length > 0) {
+      if (await findSent(r.ref, r.mailbox)) {
         d.prepare(`UPDATE sends SET status='envoye', sent_at=coalesce(sent_at, datetime('now')) WHERE id=?`).run(r.id)
-        continue
-      }
-      try {
-        const draft = await graph<{ isDraft: boolean }>(
-          'GET',
-          `/users/${enc(r.mailbox)}/messages/${enc(r.graph_id)}?$select=isDraft`
-        )
-        if (draft.isDraft) {
-          d.prepare(`UPDATE sends SET status='a_envoyer' WHERE id=?`).run(r.id) // le brouillon sera envoyé
-        } else {
-          d.prepare(`UPDATE sends SET status='envoye', sent_at=coalesce(sent_at, datetime('now')) WHERE id=?`).run(r.id)
-        }
-      } catch (e) {
-        if (e instanceof GraphError && e.status === 404) {
-          d.prepare(`UPDATE sends SET status='a_envoyer', graph_id=NULL, internet_message_id=NULL WHERE id=?`).run(r.id)
-        } else throw e
+      } else {
+        d.prepare(`UPDATE sends SET status='a_envoyer' WHERE id=?`).run(r.id)
       }
     } catch (e) {
       log(d, 'Reprise impossible pour une ligne', String((e as Error).message ?? e))
@@ -303,6 +258,11 @@ export async function resumeOnStartup(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Actions sur les campagnes
 
+async function requireOutlook(): Promise<void> {
+  const s = await checkOutlook()
+  if (!s.available) throw new Error(s.problem ?? "Outlook ne répond pas.")
+}
+
 export async function startCampaign(id: number): Promise<CampaignSummary> {
   const d = db()
   const c = getCampaign(d, id)
@@ -313,7 +273,7 @@ export async function startCampaign(id: number): Promise<CampaignSummary> {
   if (!c.body.trim()) throw new Error("Le message est vide.")
   const n = countRecipients(d, c)
   if (n === 0) throw new Error('Aucun destinataire ne correspond à cette campagne.')
-  await getAccessToken() // vérifie la connexion avant de lancer
+  await requireOutlook()
 
   const q = recipientsQuery(c)
   d.transaction(() => {
@@ -337,7 +297,7 @@ export function pause(id: number): CampaignSummary {
 
 export async function resume(id: number): Promise<CampaignSummary> {
   const d = db()
-  await getAccessToken()
+  await requireOutlook()
   await recoverAfterRestart()
   d.prepare(`UPDATE campaigns SET status='en_cours' WHERE id=? AND status='en_pause'`).run(id)
   log(d, 'Campagne reprise', getCampaign(d, id).name)
@@ -362,16 +322,7 @@ export async function sendTest(campaignId: number, address: string): Promise<voi
     classe: sample?.classe ?? '2nde A',
     unsubCode: 'TESTTESTTESTTEST'
   }
-  const msg = buildMessage(campaignId, contact, null, '[TEST] ')
-  try {
-    await graph('POST', `/users/${enc(entity.mailbox)}/sendMail`, { message: msg, saveToSentItems: true })
-  } catch (e) {
-    if (e instanceof GraphError && e.status === 400 && msg.singleValueExtendedProperties) {
-      writeSettings(d, { listUnsubscribeHeader: false })
-      log(d, "En-tête List-Unsubscribe refusé par Microsoft : option désactivée", e.message)
-      const { singleValueExtendedProperties: _, ...rest } = msg
-      await graph('POST', `/users/${enc(entity.mailbox)}/sendMail`, { message: rest, saveToSentItems: true })
-    } else throw e
-  }
+  await requireOutlook()
+  await sendMail(buildMessage(campaignId, contact, null, '[TEST] '))
   log(d, 'E-mail de test envoyé', `${c.name} → ${address}`)
 }

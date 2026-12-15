@@ -17,8 +17,6 @@ import { newUnsubCode, normalizeEmail } from './content'
 // Réglages
 
 export const DEFAULT_SETTINGS: Settings = {
-  tenantId: '',
-  clientId: '',
   ratePerMinute: 25,
   dailyCap: 9000,
   listUnsubscribeHeader: true,
@@ -27,7 +25,10 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export function readSettings(db: DB): Settings {
   const raw = getSetting(db, 'settings')
-  return { ...DEFAULT_SETTINGS, ...(raw ? (JSON.parse(raw) as Partial<Settings>) : {}) }
+  const s = { ...DEFAULT_SETTINGS, ...(raw ? (JSON.parse(raw) as Partial<Settings>) : {}) }
+  // Anciens réglages de la connexion Microsoft Graph (version 0.1), devenus inutiles avec Outlook.
+  for (const k of ['tenantId', 'clientId']) delete (s as Record<string, unknown>)[k]
+  return s
 }
 
 export function writeSettings(db: DB, patch: Partial<Settings>): Settings {

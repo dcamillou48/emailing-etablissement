@@ -2,14 +2,13 @@
 
 import { app, BrowserWindow, dialog, shell } from 'electron'
 import { join } from 'node:path'
-import { authStatus, configureAuth } from './auth'
 import { emit, setDb, setEmitter } from './context'
 import { log, openDatabase } from './db'
 import { startInboxPolling } from './inbox'
 import { registerIpc } from './ipc'
 import { loadOrCreateDbKey } from './keys'
+import { checkOutlook, setBridgeDir, shutdownOutlookBridge } from './outlook'
 import { resumeOnStartup } from './sender'
-import { readSettings } from './store'
 
 let win: BrowserWindow | null = null
 
@@ -63,8 +62,7 @@ if (!app.requestSingleInstanceLock()) {
       const db = openDatabase(join(app.getPath('userData'), 'emailing.db'), key)
       setDb(db)
       log(db, 'Démarrage du logiciel', `version ${app.getVersion()}`)
-      const s = readSettings(db)
-      configureAuth(s.tenantId, s.clientId)
+      setBridgeDir(app.getPath('userData'))
       setEmitter((e) => win?.webContents.send('engine:event', e))
       registerIpc(key)
     } catch (e) {
@@ -78,14 +76,18 @@ if (!app.requestSingleInstanceLock()) {
 
     createWindow()
 
-    // Reprise des envois interrompus et relève automatique des boîtes.
+    // Vérification d'Outlook, reprise des envois interrompus et relève automatique des boîtes.
     setTimeout(() => {
-      resumeOnStartup().catch((e) =>
+      void checkOutlook().then((s) => {
+        emit({ type: 'outlook', status: s })
+        return resumeOnStartup()
+      }).catch((e) =>
         emit({ type: 'engine', level: 'warning', message: `Reprise des envois : ${(e as Error).message}` })
       )
-    }, 3000)
-    startInboxPolling(async () => (await authStatus()).account !== null)
+    }, 2000)
+    startInboxPolling()
   })
 
   app.on('window-all-closed', () => app.quit())
+  app.on('will-quit', () => shutdownOutlookBridge())
 }

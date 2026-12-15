@@ -1,19 +1,22 @@
 // Types partagés entre le moteur (processus principal) et l'interface.
 
-export interface AuthStatus {
-  /** Les identifiants Microsoft 365 (locataire + application) ont été saisis. */
-  configured: boolean
+export interface OutlookStatus {
+  /** Outlook classique répond sur ce poste. */
+  available: boolean
+  /** Compte principal d'Outlook (celui de la personne connectée). */
   account: { username: string; name: string } | null
+  /** Adresses des comptes configurés dans Outlook (en minuscules). */
+  accounts: string[]
+  /** Explication si Outlook n'est pas utilisable. */
+  problem: string | null
 }
 
 export interface Settings {
-  tenantId: string
-  clientId: string
   /** E-mails envoyés par minute et par boîte (Microsoft autorise 30). */
   ratePerMinute: number
   /** Plafond de destinataires par boîte sur 24 heures glissantes (Microsoft autorise 10 000). */
   dailyCap: number
-  /** Essayer d'ajouter l'en-tête List-Unsubscribe (à valider pendant le prototype). */
+  /** Ajouter l'en-tête List-Unsubscribe (à valider pendant le prototype). */
   listUnsubscribeHeader: boolean
   /** La clé de secours a été montrée et notée. */
   recoveryKeyAcknowledged: boolean
@@ -22,7 +25,7 @@ export interface Settings {
 export interface Entity {
   id: number
   name: string
-  /** Adresse de la boîte partagée Microsoft 365, ex. vie-scolaire@etablissement.fr */
+  /** Adresse d'envoi : votre compte Outlook ou une boîte partagée, ex. vie-scolaire@etablissement.fr */
   mailbox: string
   senderName: string
   /** Texte du pied de page (adresse, mentions). */
@@ -161,3 +164,4 @@ export interface JournalCheck {
 export type EngineEvent =
   | { type: 'progress'; campaignId: number }
   | { type: 'engine'; message: string; level: 'info' | 'warning' | 'error' }
+  | { type: 'outlook'; status: OutlookStatus }

@@ -1,4 +1,4 @@
-import { AppShell, Badge, Box, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core'
+import { AppShell, Badge, Box, Button, Group, NavLink, Stack, Text, Title, Tooltip } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import {
   IconAddressBook,
@@ -9,7 +9,7 @@ import {
   IconSettings
 } from '@tabler/icons-react'
 import { useCallback, useEffect, useState } from 'react'
-import type { AuthStatus } from '@shared/types'
+import type { OutlookStatus } from '@shared/types'
 import { api, onEngineEvent } from './api'
 import { Campaigns } from './pages/Campaigns'
 import { Contacts } from './pages/Contacts'
@@ -33,21 +33,22 @@ const NAV: { page: Page; label: string; icon: typeof IconMail }[] = [
 
 export function App() {
   const [page, setPage] = useState<Page>('dashboard')
-  const [auth, setAuth] = useState<AuthStatus | null>(null)
+  const [outlook, setOutlook] = useState<OutlookStatus | null>(null)
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const refreshAuth = useCallback(async () => {
-    setAuth(await api['auth:status']())
+  const refreshOutlook = useCallback(async () => {
+    setOutlook(await api['outlook:status']())
   }, [])
 
   useEffect(() => {
     void (async () => {
       const key = await api['settings:recoveryKey']()
       setNeedsSetup(key !== null)
-      await refreshAuth()
+      await refreshOutlook()
     })()
     return onEngineEvent((e) => {
+      if (e.type === 'outlook') setOutlook(e.status)
       if (e.type === 'engine') {
         notifications.show({
           color: e.level === 'error' ? 'red' : e.level === 'warning' ? 'orange' : 'blue',
@@ -56,7 +57,7 @@ export function App() {
         })
       }
     })
-  }, [refreshAuth])
+  }, [refreshOutlook])
 
   if (needsSetup === null) return null
   if (needsSetup)
@@ -64,15 +65,15 @@ export function App() {
       <Setup
         onDone={async () => {
           setNeedsSetup(false)
-          await refreshAuth()
+          await refreshOutlook()
         }}
       />
     )
 
-  const signIn = async () => {
+  const checkOutlook = async () => {
     setBusy(true)
-    const r = await attempt(() => api['auth:login']())
-    if (r) setAuth(r)
+    const r = await attempt(() => api['outlook:check']())
+    if (r) setOutlook(r)
     setBusy(false)
   }
 
@@ -87,27 +88,25 @@ export function App() {
               Prototype
             </Badge>
           </Group>
-          {auth?.account ? (
+          {outlook?.available && outlook.account ? (
             <Group gap="sm">
               <Text size="sm" c="dimmed">
-                Connecté : {auth.account.name} ({auth.account.username})
+                Envoi par Outlook : {outlook.account.name} ({outlook.account.username})
               </Text>
-              <Button
-                size="xs"
-                variant="subtle"
-                onClick={async () => setAuth(await api['auth:logout']())}
-              >
-                Se déconnecter
+              <Button size="xs" variant="subtle" loading={busy} onClick={checkOutlook}>
+                Vérifier
               </Button>
             </Group>
-          ) : auth?.configured ? (
-            <Button size="xs" loading={busy} onClick={signIn}>
-              Se connecter à Microsoft 365
-            </Button>
           ) : (
-            <Button size="xs" variant="light" onClick={() => setPage('settings')}>
-              Configurer Microsoft 365
-            </Button>
+            <Tooltip
+              multiline
+              w={360}
+              label={outlook?.problem ?? 'Le logiciel envoie par Outlook classique : cliquez pour vérifier qu’il répond.'}
+            >
+              <Button size="xs" color={outlook?.problem ? 'orange' : undefined} loading={busy} onClick={checkOutlook}>
+                {outlook?.problem ? 'Outlook indisponible : réessayer' : 'Vérifier Outlook'}
+              </Button>
+            </Tooltip>
           )}
         </Group>
       </AppShell.Header>
@@ -128,12 +127,12 @@ export function App() {
 
       <AppShell.Main>
         <Box maw={1200}>
-          {page === 'dashboard' && <Dashboard auth={auth} goTo={setPage} />}
+          {page === 'dashboard' && <Dashboard outlook={outlook} goTo={setPage} onCheckOutlook={checkOutlook} />}
           {page === 'contacts' && <Contacts />}
           {page === 'entities' && <Entities />}
-          {page === 'campaigns' && <Campaigns auth={auth} />}
+          {page === 'campaigns' && <Campaigns outlook={outlook} />}
           {page === 'journal' && <Journal />}
-          {page === 'settings' && <Settings onSaved={refreshAuth} />}
+          {page === 'settings' && <Settings outlook={outlook} onCheckOutlook={checkOutlook} />}
         </Box>
       </AppShell.Main>
     </AppShell>

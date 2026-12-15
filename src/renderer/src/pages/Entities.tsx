@@ -42,8 +42,8 @@ export function Entities() {
         <div>
           <Title order={2}>Entités expéditrices</Title>
           <Text c="dimmed" size="sm">
-            Chaque entité envoie depuis sa propre boîte partagée Microsoft 365 (ex. vie scolaire, CDI, association
-            sportive).
+            Chaque entité envoie, par Outlook, depuis votre adresse ou depuis une boîte partagée que vous utilisez
+            déjà dans Outlook (ex. vie scolaire, CDI, association sportive).
           </Text>
         </div>
         <Button leftSection={<IconPlus size={18} />} onClick={() => setEdit({ ...EMPTY })}>
@@ -53,8 +53,8 @@ export function Entities() {
 
       {list.length === 0 && (
         <Text c="dimmed" ta="center" py="xl">
-          Aucune entité. Créez-en une avec l'adresse d'une boîte partagée sur laquelle vous avez les droits « Accès
-          total » et « Envoyer en tant que ».
+          Aucune entité. Créez-en une avec votre propre adresse, ou avec celle d'une boîte partagée depuis laquelle vous
+          savez déjà envoyer dans Outlook.
         </Text>
       )}
 
